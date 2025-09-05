@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Lab KPI Dashboard</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f6f9;
+      margin: 0;
+      padding: 20px;
+      font-size: clamp(16px, 1.2vw, 22px);
+    }
+    header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    header h1 {
+      font-size: clamp(24px, 2vw, 36px);
+      margin: 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: white;
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+      text-align: center;
+      position: relative;
+    }
+    .metric {
+      font-size: clamp(14px, 1.2vw, 20px);
+      color: #555;
+      margin-bottom: 10px;
+    }
+    .value {
+      font-size: clamp(28px, 4vw, 60px);
+      font-weight: bold;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 5px;
+    }
+    .initials {
+      font-size: clamp(12px, 1vw, 16px);
+      color: #999;
+      margin-top: 8px;
+    }
+    /* Conditional colors */
+    .good { color: #2e8b57; }   /* green */
+    .warn { color: #ff9800; }   /* orange */
+    .bad {  color: #d32f2f; }   /* red */
+    .neutral { color: #222; }   /* default */
+    .trend-up { color: #2e8b57; font-size: 0.8em; }
+    .trend-down { color: #d32f2f; font-size: 0.8em; }
+    .trend-neutral { color: #555; font-size: 0.8em; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Lab KPI Dashboard</h1>
+  </header>
+
+  <div id="dashboard" class="grid"></div>
+
+  <script>
+    const CONFIG = {
+      CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vRHMUkt_rDCSp7xj6EJhO4H02idKkdbqQUAnGiR8KxRruceuO6MSKkME7FfEfS8rQ/pub?gid=1196501368&single=true&output=csv",
+      refreshSeconds: 30,
+      bonusThreshold: 81,
+      initials: "C S"
+    };
+
+    // Safer CSV parser
+    function parseCSV(text) {
+      return text.split("\n")
+        .map(row => row.split(",").map(cell => cell.trim().replace(/^"(.*)"$/, "$1")))
+        .filter(row => row.length > 1); // remove empty rows
+    }
+
+    async function fetchData() {
+      try {
+        const response = await fetch(CONFIG.CSV_URL);
+        const text = await response.text();
+        const rows = parseCSV(text);
+        console.log("CSV Rows:", rows); // Debugging
+
+        const headers = rows.shift(); // Remove header
+        const latestRow = rows[rows.length - 1];
+        const prevRow = rows.length > 1 ? rows[rows.length - 2] : latestRow;
+
+        console.log("Latest Row:", latestRow); // Debugging
+
+        const data = [
+          { metric: "Jobs Today", value: latestRow[1], prev: prevRow[1] },
+          { metric: "Spoilage %", value: latestRow[2], prev: prevRow[2] },
+          { metric: "Turnaround Days", value: latestRow[3], prev: prevRow[3] },
+          { metric: "Bonus", value: latestRow[4] }
+        ];
+
+        renderDashboard(data);
+      } catch (err) {
+        console.error("Error fetching data", err);
+      }
+    }
+
+    function getTrend(current, previous, reverse=false) {
+      const curr = parseFloat(current);
+      const prev = parseFloat(previous);
+      if (isNaN(curr) || isNaN(prev)) return {arrow: "→", className: "trend-neutral"};
+      if (curr > prev) return {arrow: reverse ? "↓" : "↑", className: "trend-up"};
+      if (curr < prev) return {arrow: reverse ? "↑" : "↓", className: "trend-down"};
+      return {arrow: "→", className: "trend-neutral"};
+    }
+
+    function renderDashboard(data) {
+      const container = document.getElementById("dashboard");
+      container.innerHTML = "";
+
+      let jobsToday = parseFloat(data.find(d => d.metric === "Jobs Today").value);
+
+      data.forEach(item => {
+        let valueClass = "neutral";
+        let trendHTML = "";
+
+        if (item.metric === "Bonus") {
+          if (!isNaN(jobsToday) && jobsToday >= CONFIG.bonusThreshold) {
+            item.value = "✅ Bonus Achieved";
+            valueClass = "good";
+          } else {
+            item.value = "❌ Bonus Missed";
+            valueClass = "bad";
+          }
+        } else if (item.metric === "Spoilage %") {
+          const spoilage = parseFloat(item.value);
+          if (!isNaN(spoilage)) {
+            if (spoilage <= 5) valueClass = "good";
+            else if (spoilage <= 8) valueClass = "warn";
+            else valueClass = "bad";
+            item.value = spoilage.toFixed(2) + "%";
+
+            const trend = getTrend(item.value, item.prev, true); // reverse: lower is better
+            trendHTML = `<span class="${trend.className}">${trend.arrow}</span>`;
+          }
+        } else if (item.metric === "Jobs Today") {
+          valueClass = (jobsToday >= CONFIG.bonusThreshold) ? "good" : "bad";
+          const trend = getTrend(item.value, item.prev);
+          trendHTML = `<span class="${trend.className}">${trend.arrow}</span>`;
+        }
+
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="metric">${item.metric}</div>
+          <div class="value ${valueClass}">${item.value} ${trendHTML}</div>
+          <div class="initials">${CONFIG.initials}</div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    fetchData();
+    setInterval(fetchData, CONFIG.refreshSeconds * 1000);
+  </script>
+</body>
+</html>
